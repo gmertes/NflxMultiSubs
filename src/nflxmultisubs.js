@@ -584,9 +584,15 @@ class SubtitleMenu {
       } else {
         item.innerHTML = `<div><div class="${this.style.subdiv}">${sub.lang}</div></div>`;
         if (sub.state === 'ERROR') {
-          const status = document.createElement('span');
-          status.textContent = ' (Load failed · click to retry)';
-          item.querySelector('div div').appendChild(status);
+          const row = item.firstElementChild;
+          const icon = document.createElement('span');
+          icon.className = this.style.selected || '';
+          icon.setAttribute('aria-hidden', 'true');
+          icon.textContent = '❌';
+          row.prepend(icon);
+          const label = row.lastElementChild;
+          label.style.color = '#ff6969';
+          label.append(' (Load failed · click to retry)');
         }
         item.addEventListener('click', () => {
           activateSubtitle(id);
