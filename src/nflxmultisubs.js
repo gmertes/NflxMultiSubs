@@ -585,14 +585,11 @@ class SubtitleMenu {
         item.innerHTML = `<div><div class="${this.style.subdiv}">${sub.lang}</div></div>`;
         if (sub.state === 'ERROR') {
           const row = item.firstElementChild;
-          const icon = document.createElement('span');
-          icon.className = this.style.selected || '';
-          icon.setAttribute('aria-hidden', 'true');
-          icon.textContent = '❌';
-          row.prepend(icon);
-          const label = row.lastElementChild;
-          label.style.color = '#ff6969';
-          label.append(' (Load failed · click to retry)');
+          row.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 24 24" width="24" height="24" class="${this.style.selected || ''}" aria-hidden="true"><text x="12" y="12" text-anchor="middle" dominant-baseline="central" font-size="20">❌</text></svg>`);
+          const status = document.createElement('span');
+          status.style.color = '#ff6969';
+          status.textContent = ' (Load failed · click to retry)';
+          row.lastElementChild.appendChild(status);
         }
         item.addEventListener('click', () => {
           activateSubtitle(id);
