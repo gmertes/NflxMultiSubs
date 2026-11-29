@@ -142,19 +142,20 @@ class SubtitleBase {
     this.lastRenderedIds = undefined;
   }
 
-  activate(options) {
-    return new Promise((resolve, reject) => {
-      this.active = true;
-      if (this.state === 'GENESIS') {
-        this.state = 'LOADING';
-        console.log(`Subtitle "${this.lang}" downloading`);
-        this._download().then(() => {
-          this.state = 'READY';
-          console.log(`Subtitle "${this.lang}" loaded`);
-          resolve(this);
-        });
-      }
-    });
+  async activate() {
+    this.active = true;
+    if (this.state !== 'GENESIS' && this.state !== 'ERROR') return;
+
+    this.state = 'LOADING';
+    console.log(`Subtitle "${this.lang}" downloading`);
+    try {
+      await this._download();
+      this.state = 'READY';
+      console.log(`Subtitle "${this.lang}" loaded`);
+    } catch (err) {
+      this.state = 'ERROR';
+      console.error(`Subtitle "${this.lang}" failed to load:`, err);
+    }
   }
 
   deactivate() {
@@ -191,11 +192,17 @@ class SubtitleBase {
       this.urls.map(u => u.substr(0, 24)));
 
     return Promise.any(
-      this.urls.map(url => fetch(url, { method: 'HEAD' }))
-    ).then(r => {
+      this.urls.map(async url => {
+        const response = await fetch(url, { method: 'HEAD' });
+        if (!response.ok) throw new Error(`Subtitle probe returned HTTP ${response.status}`);
+        return response;
+      })
+    ).then(async r => {
       const url = r.url;
       console.debug(`Fastest: ${url.substr(0, 24)}`);
-      return this._extract(fetch(url));
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`Subtitle request returned HTTP ${response.status}`);
+      return this._extract(response);
     });
   }
 
@@ -203,7 +210,7 @@ class SubtitleBase {
     // implemented in derived class
   }
 
-  _extract(fetchPromise) {
+  _extract(response) {
     // extract contents downloaded from fetch()
     // implemented in derived class
   }
@@ -237,12 +244,12 @@ class TextSubtitle extends SubtitleBase {
     super(...args);
   }
 
-  _extract(fetchPromise) {
+  _extract(response) {
     return new Promise((resolve, reject) => {
-      fetchPromise
-        .then(r => r.text())
+      response.text()
         .then(xmlText => {
           const xml = new DOMParser().parseFromString(xmlText, 'text/xml');
+          if (xml.querySelector('parsererror')) throw new Error('Invalid subtitle XML');
 
           const LINE_SELECTOR = 'tt > body > div > p';
           const lines = [].map.call(
@@ -269,7 +276,8 @@ class TextSubtitle extends SubtitleBase {
 
           this.lines = lines;
           resolve();
-        });
+        })
+        .catch(reject);
     });
   }
 
@@ -323,15 +331,17 @@ class ImageSubtitle extends SubtitleBase {
     this.zip = undefined;
   }
 
-  _extract(fetchPromise) {
+  _extract(response) {
     return new Promise((resolve, reject) => {
-      const unzipP = fetchPromise.then(r => r.blob()).then(zipBlob => new JSZip().loadAsync(zipBlob));
+      const unzipP = response.blob().then(zipBlob => new JSZip().loadAsync(zipBlob));
       unzipP.then(zip => {
-        zip
-          .file('manifest_ttml2.xml')
+        const manifest = zip.file('manifest_ttml2.xml');
+        if (!manifest) throw new Error('Missing image subtitle manifest');
+        return manifest
           .async('string')
           .then(xmlText => {
             const xml = new DOMParser().parseFromString(xmlText, 'text/xml');
+            if (xml.querySelector('parsererror')) throw new Error('Invalid subtitle XML');
 
             // dealing with `ns2:extent`, `ns3:extent`, ...
             const _getAttributeAnyNS = (domNode, attrName) => {
@@ -394,7 +404,7 @@ class ImageSubtitle extends SubtitleBase {
             this.zip = zip;
             resolve();
           });
-      });
+      }).catch(reject);
     });
   }
 
@@ -589,12 +599,20 @@ class SubtitleMenu {
       if (sub instanceof DehydratedSubtitle) return;
       let item = document.createElement('li');
       item.classList.add(this.style.li);
-      if (sub.active) {
+      if (sub.active && sub.state !== 'ERROR') {
         const icon = sub.state === 'LOADING' ? loadingIcon : checkIcon;
         item.classList.add('selected');
         item.innerHTML = `<div>${icon}<div class="${this.style.subdiv}">${sub.lang}</div></div>`;
       } else {
         item.innerHTML = `<div><div class="${this.style.subdiv}">${sub.lang}</div></div>`;
+        if (sub.state === 'ERROR') {
+          const row = item.firstElementChild;
+          row.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 24 24" width="24" height="24" class="${this.style.selected || ''}" aria-hidden="true"><text x="12" y="12" text-anchor="middle" dominant-baseline="central" font-size="20">❌</text></svg>`);
+          const status = document.createElement('span');
+          status.style.color = '#ff6969';
+          status.textContent = ' (Load failed · click to retry)';
+          row.lastElementChild.appendChild(status);
+        }
         item.addEventListener('click', () => {
           activateSubtitle(id);
         });
