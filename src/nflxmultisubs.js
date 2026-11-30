@@ -905,6 +905,31 @@ class PrimaryTextTransformer {
   }
 }
 
+function getSecondarySubtitleOffset(primaryRects, secondaryRects, playerRect) {
+  const blockedRanges = [];
+  for (const secondary of secondaryRects) {
+    for (const primary of primaryRects) {
+      if (secondary.left >= primary.right || secondary.right <= primary.left) continue;
+      blockedRanges.push([
+        primary.top - secondary.bottom,
+        primary.bottom - secondary.top
+      ]);
+    }
+  }
+
+  const overlaps = offset => blockedRanges.some(([start, end]) => start < offset && offset < end);
+  if (!overlaps(0)) return 0;
+
+  const minOffset = playerRect.top - Math.min(...secondaryRects.map(rect => rect.top));
+  const maxOffset = playerRect.bottom - Math.max(...secondaryRects.map(rect => rect.bottom));
+  // Each edge is a possible escape from a blocked range. Prefer the closest
+  // placement that clears every primary box and keeps the secondary in view.
+  const candidates = blockedRanges.flat()
+    .filter(offset => offset >= minOffset && offset <= maxOffset && !overlaps(offset))
+    .sort((a, b) => Math.abs(a) - Math.abs(b) || a - b);
+  return candidates[0] ?? 0;
+}
+
 class RendererLoop {
   constructor(video) {
     this.isRunning = false;
@@ -912,6 +937,7 @@ class RendererLoop {
     this.videoElem = video;
     this.subtitleWrapperElem = undefined; // secondary subtitles wrapper (outer)
     this.subSvg = undefined; // secondary subtitles container
+    this.secondaryCollisionOffset = 0;
     this.primaryImageTransformer = new PrimaryImageTransformer();
     this.primaryTextTransformer = new PrimaryTextTransformer();
   }
@@ -1013,6 +1039,7 @@ class RendererLoop {
     // this leads to a big gap between primary & secondary subtitles
     // when the progress bar is shown
     this.subtitleWrapperElem.style.top = controlsActive ? '-100px' : '0';
+    this._avoidSubtitleOverlap();
 
     // everything rendered, clear the dirty bit with ease
     this.isRenderDirty = false;
@@ -1050,6 +1077,8 @@ class RendererLoop {
       if (!playerContainerElem) return false;
       this.subtitleWrapperElem = buildSecondarySubtitleElement(gRenderOptions);
       playerContainerElem.appendChild(this.subtitleWrapperElem);
+      this.subSvg = undefined;
+      this.secondaryCollisionOffset = 0;
     }
     return true;
   }
@@ -1079,6 +1108,29 @@ class RendererLoop {
     if (!this.subSvg || !this.subSvg.parentNode) return;
     [].forEach.call(this.subSvg.querySelectorAll('*'), elem =>
       elem.parentNode.removeChild(elem));
+  }
+
+  _avoidSubtitleOverlap() {
+    const visibleRects = elements => Array.from(elements, elem => elem.getBoundingClientRect())
+      .filter(rect => rect.width > 0 && rect.height > 0);
+    const secondaryRects = visibleRects(this.subSvg.children).map(rect => ({
+      left: rect.left,
+      right: rect.right,
+      top: rect.top - this.secondaryCollisionOffset,
+      bottom: rect.bottom - this.secondaryCollisionOffset
+    }));
+    let offset = 0;
+    if (secondaryRects.length) {
+      const primaryRects = visibleRects(document.querySelectorAll(
+        '.player-timedtext .player-timedtext-text-container, .image-based-subtitles svg image'
+      ));
+      const playerRect = this.subtitleWrapperElem.parentElement.getBoundingClientRect();
+      offset = getSecondarySubtitleOffset(primaryRects, secondaryRects, playerRect);
+    }
+    if (offset !== this.secondaryCollisionOffset) {
+      this.subSvg.style.transform = offset ? `translateY(${offset}px)` : '';
+      this.secondaryCollisionOffset = offset;
+    }
   }
 
   _renderSecondarySubtitles() {
